@@ -35,6 +35,32 @@ jobs:
         env:
           REIMS_BUILD_MSYS: ${{ steps.msys.outputs.msys2-location }}
         run: ./tools/build-engine.ps1 -MsysRoot $env:REIMS_BUILD_MSYS
+      - name: Diagnose native engine probe (failure only)
+        if: failure()
+        shell: pwsh
+        env:
+          REIMS_BUILD_MSYS: ${{ steps.msys.outputs.msys2-location }}
+        run: |
+          $pkg = '.work/engine-build/package'
+          if (!(Test-Path $pkg)) { 'no package dir'; exit 0 }
+          Get-ChildItem "$pkg/bin" -File | Sort-Object Name | ForEach-Object { "{0,12} {1}" -f $_.Length, $_.Name }
+          $objdump = Join-Path $env:REIMS_BUILD_MSYS 'ucrt64/bin/llvm-objdump.exe'
+          $have = @(Get-ChildItem "$pkg/bin" -File | ForEach-Object { $_.Name.ToLower() })
+          foreach ($f in Get-ChildItem "$pkg/bin" -Include *.exe,*.dll -File -Recurse) {
+            $imports = & $objdump -p $f.FullName | Select-String 'DLL Name: (.+)$' | ForEach-Object { $_.Matches[0].Groups[1].Value.Trim() }
+            foreach ($i in $imports) {
+              $l = $i.ToLower()
+              if ($l -notin $have -and !(Test-Path (Join-Path $env:SystemRoot "System32/$i")) -and $l -notlike 'api-ms-win-*' -and $l -notlike 'ext-ms-*') { "MISSING: $($f.Name) -> $i" }
+            }
+          }
+      - name: Upload unverified package for diagnosis (failure only)
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ReimsEngine-unverified-debug
+          path: .work/engine-build/package
+          if-no-files-found: ignore
+          retention-days: 3
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: ReimsEngine-win-x64
